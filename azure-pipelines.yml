@@ -80,7 +80,8 @@ stages:
           - script: |
               python -m pip install requests
               python scripts/smoke_test.py --base-url https://gerep-sofia-api-staging.azurewebsites.net --api-key "$(SOFIA_STAGING_API_KEY)"
-            displayName: 'Run staging smoke test'
+              python scripts/e2e/test_golden.py --base-url https://gerep-sofia-api-staging.azurewebsites.net --api-key "$(SOFIA_STAGING_API_KEY)"
+            displayName: 'Run staging smoke and E2E tests'
 
 - stage: Deploy_Production
   displayName: 'Deploy production'
