@@ -1,0 +1,101 @@
+trigger:
+  branches:
+    include:
+      - main
+  paths:
+    exclude:
+      - 'README.md'
+      - 'docs/*'
+      - 'azure-pipelines-mcp.yml'
+
+pool:
+  vmImage: 'ubuntu-latest'
+
+variables:
+  dockerRegistryServiceConnection: 'GerepContainerRegistryConnection'
+  imageRepository: 'agent-sofia'
+  containerRegistry: 'gerepsofia.azurecr.io'
+  dockerfilePath: '$(Build.SourcesDirectory)/Dockerfile'
+  imageTag: '$(Build.SourceVersion)'
+  pythonVersion: '3.11'
+
+stages:
+- stage: Validate
+  displayName: 'Validate, test and scan'
+  jobs:
+  - job: quality_gate
+    displayName: 'Ruthless quality gate'
+    steps:
+    - task: UsePythonVersion@0
+      inputs:
+        versionSpec: '$(pythonVersion)'
+
+    - script: |
+        python -m pip install --upgrade pip
+        pip install -r requirements.txt
+        pip install pytest pytest-cov bandit pip-audit ruff
+        python -m compileall src tests scripts
+        ruff check src tests --select E,F,I --ignore E501
+        bandit -r src -ll
+        pip-audit -r requirements.txt
+        pytest -q --cov=src --cov-report=xml --cov-fail-under=60
+      displayName: 'Install dependencies, lint, security scan, unit tests'
+
+    - script: |
+        az bicep build --file infra/main.bicep
+      displayName: 'Validate Bicep template'
+
+- stage: Build
+  displayName: 'Build and push immutable image'
+  dependsOn: Validate
+  jobs:
+  - job: docker_build
+    steps:
+    - task: Docker@2
+      displayName: 'Build and push image'
+      inputs:
+        command: buildAndPush
+        repository: $(imageRepository)
+        dockerfile: $(dockerfilePath)
+        containerRegistry: $(dockerRegistryServiceConnection)
+        tags: |
+          $(imageTag)
+          $(Build.BuildId)
+
+- stage: Deploy_Staging
+  displayName: 'Deploy staging and smoke test'
+  dependsOn: Build
+  jobs:
+  - deployment: deploy_staging
+    environment: 'Gerep-Sofia-Staging'
+    strategy:
+      runOnce:
+        deploy:
+          steps:
+          - task: AzureWebAppContainer@1
+            inputs:
+              azureSubscription: 'Gerep-Azure-Subscription'
+              appName: 'gerep-sofia-api-staging'
+              imageName: '$(containerRegistry)/$(imageRepository):$(imageTag)'
+          - script: |
+              python -m pip install requests
+              python scripts/smoke_test.py --base-url https://gerep-sofia-api-staging.azurewebsites.net --api-key "$(SOFIA_STAGING_API_KEY)"
+            displayName: 'Run staging smoke test'
+
+- stage: Deploy_Production
+  displayName: 'Deploy production'
+  dependsOn: Deploy_Staging
+  condition: succeeded()
+  jobs:
+  - deployment: deploy_prod
+    environment: 'Gerep-Sofia-Production'
+    strategy:
+      runOnce:
+        deploy:
+          steps:
+          - task: AzureWebAppContainer@1
+            displayName: 'Deploy immutable image to prod'
+            inputs:
+              azureSubscription: 'Gerep-Azure-Subscription'
+              appName: 'gerep-sofia-api-prod'
+              imageName: '$(containerRegistry)/$(imageRepository):$(imageTag)'

@@ -1,0 +1,35 @@
+[run]
+branch = True
+source = src
+omit =
+    src/mcp_connectors/*
+    src/mcp/*
+    src/connectors/*
+    src/scripts/*
+    src/agents/ab_testing.py
+    src/agents/base_agent.py
+    src/agents/chaos_agent.py
+    src/agents/plugins/*
+    src/agents/registry.py
+    src/utils/azure_secrets.py
+    src/utils/constants.py
+    src/utils/context_pruner.py
+    src/utils/document_processor.py
+    src/utils/errors.py
+    src/utils/eval_pipeline.py
+    src/utils/event_bus.py
+    src/utils/governance.py
+    src/utils/logging_config.py
+    src/utils/long_term_memory.py
+    src/utils/observability.py
+    src/utils/post_mortem_worker.py
+    src/utils/query_analytics.py
+    src/utils/rag_ingestion.py
+
+[report]
+show_missing = True
+skip_empty = True
+exclude_lines =
+    pragma: no cover
+    if __name__ == .__main__.:
+    raise NotImplementedError

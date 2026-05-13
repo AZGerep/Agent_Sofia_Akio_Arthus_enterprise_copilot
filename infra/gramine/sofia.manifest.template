@@ -1,0 +1,38 @@
+# Sofia Zenith Enclave Manifest Template
+loader.entrypoint = "file:{{ gramine.libos }}"
+libos.entrypoint = "/usr/bin/python3"
+
+loader.log_level = "error"
+
+# --- ENV VARS ---
+loader.env.LD_LIBRARY_PATH = "/lib:/usr/lib"
+loader.env.PYTHONPATH = "/app"
+loader.env.AZURE_OPENAI_ENDPOINT = { passthrough = true }
+
+# --- MOUNTS ---
+fs.mounts = [
+  { path = "/lib", uri = "file:{{ gramine.runtimedir() }}" },
+  { path = "/usr/lib", uri = "file:/usr/lib" },
+  { path = "/app", uri = "file:/app" },
+  { path = "/etc", uri = "file:/etc" }
+]
+
+# --- SGX SPECIFIC ---
+sgx.nonpie_binary = true
+sgx.enclave_size = "2G"
+sgx.thread_num = 16
+
+# --- TRUSTED FILES ---
+sgx.trusted_files = [
+  "file:{{ gramine.libos }}",
+  "file:/usr/bin/python3",
+  "file:/app/src/agents/cognitive_hub.py",
+  "file:/app/src/connectors/media_gateway.py"
+]
+
+# --- ALLOWED FILES ---
+# For configuration and secrets injected at runtime after attestation
+sgx.allowed_files = [
+  "file:/etc/hosts",
+  "file:/etc/resolv.conf"
+]
