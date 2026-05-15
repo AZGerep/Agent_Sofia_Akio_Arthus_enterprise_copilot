@@ -5,7 +5,7 @@ Registry for registering and discovering agent capabilities at runtime.
 Phase 14: Dynamism implementation.
 """
 
-from typing import Dict, List, Optional, Any
+from typing import Dict, List, Optional
 from pydantic import BaseModel, Field
 from enum import Enum
 
