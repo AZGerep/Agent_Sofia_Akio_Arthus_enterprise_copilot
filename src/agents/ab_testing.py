@@ -103,9 +103,9 @@ class ABTestingFramework:
         
         test = self._tests[test_id]
         
-        # Deterministic hash
+        # Deterministic hash (using SHA-256 for security compliance)
         hash_input = f"{user_id}:{test_id}:{self.secret_key}"
-        hash_value = int(hashlib.md5(hash_input.encode()).hexdigest(), 16)
+        hash_value = int(hashlib.sha256(hash_input.encode()).hexdigest(), 16)
         
         # Normalize to 0-1 and compare to allocation
         variant = "a" if (hash_value % 100) / 100 < test.allocation else "b"
