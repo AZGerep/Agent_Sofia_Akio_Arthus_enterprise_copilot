@@ -66,4 +66,6 @@ class FabricConnector(BaseMCPConnector):
         return bool(self.workspace_id and self.lakehouse_id)
 
     async def close(self):
+        if self._client:
+            await self._client.aclose()
         await super().close()
