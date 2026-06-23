@@ -56,6 +56,7 @@
 - [ ] Guardrails block jailbreak attempts
 - [ ] Uploads above `MAX_UPLOAD_BYTES` rejected
 - [ ] Smoke test passes against staging URL
+- [ ] E2E Golden Scenarios validation passes (tests 20 pilot interactions)
 
 ## Gate 5 — Operations
 

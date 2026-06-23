@@ -31,7 +31,8 @@ from src.utils.security import AuthContext, authenticate_websocket_headers, requ
 router = APIRouter(prefix="/voice-assist", tags=["Voice Assist"])
 
 _engine = VoiceAssistEngine()
-_sessions: dict[str, CallSessionState] = {}
+from src.utils.conversation_store import HybridStore
+_sessions_store = HybridStore('voice_sessions.json', 'voice_sessions')
 
 _METADATA_ALLOWLIST = {"dnis", "ivr", "queue", "channel", "locale", "skill", "direction"}
 _METADATA_DENYLIST = {"phone", "telephone", "email", "nir", "ssn", "iban", "rib", "address", "adresse"}
@@ -100,10 +101,11 @@ def _is_expired(session: CallSessionState) -> bool:
     return age > ttl
 
 
-def _purge_expired_sessions() -> None:
-    expired = [session_id for session_id, session in _sessions.items() if _is_expired(session)]
+async def _purge_expired_sessions() -> None:
+    all_sessions = await _sessions_store.values()
+    expired = [s.get("call_session_id") for s in all_sessions if _is_expired(CallSessionState(**s))]
     for session_id in expired:
-        _sessions.pop(session_id, None)
+        await _sessions_store.delete(session_id)
 
 
 def _sanitize_metadata(metadata: dict[str, Any] | None) -> dict[str, Any]:
@@ -122,9 +124,10 @@ def _session_owner(session: CallSessionState) -> str | None:
     return str(owner) if owner else None
 
 
-def _get_owned_session(call_session_id: str, auth: AuthContext) -> CallSessionState:
-    _purge_expired_sessions()
-    session = _sessions.get(call_session_id)
+async def _get_owned_session(call_session_id: str, auth: AuthContext) -> CallSessionState:
+    await _purge_expired_sessions()
+    session_data = await _sessions_store.get(call_session_id)
+    session = CallSessionState(**{k: (VoiceAssistMode(v) if k == 'mode' else v) for k, v in session_data.items() if k in CallSessionState.__dataclass_fields__}) if session_data else None
     if session is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="call_session_not_found")
     owner = _session_owner(session)
@@ -135,13 +138,13 @@ def _get_owned_session(call_session_id: str, auth: AuthContext) -> CallSessionSt
 
 @router.post("/sessions", response_model=StartCallSessionResponse)
 async def start_call_session(request: StartCallSessionRequest, auth: AuthContext = Security(require_auth)):
-    _purge_expired_sessions()
+    await _purge_expired_sessions()
     metadata = _sanitize_metadata(request.metadata)
     metadata["owner_subject"] = auth.subject
     if request.caller_reference:
         metadata["caller_reference_hash"] = hmac_ref(request.caller_reference, prefix="caller")
     session = _engine.start_session(mode=request.mode, language=request.language, metadata=metadata)
-    _sessions[session.call_session_id] = session
+    await _sessions_store.upsert(session.call_session_id, {**session.__dict__, 'mode': session.mode.value if hasattr(session.mode, 'value') else session.mode})
     return StartCallSessionResponse(
         call_session_id=session.call_session_id,
         mode=session.mode.value,
@@ -153,7 +156,7 @@ async def start_call_session(request: StartCallSessionRequest, auth: AuthContext
 
 @router.post("/analyze-frame", response_model=AnalyzeTranscriptFrameResponse)
 async def analyze_frame(request: AnalyzeTranscriptFrameRequest, auth: AuthContext = Security(require_auth)):
-    session = _get_owned_session(request.call_session_id, auth)
+    session = await _get_owned_session(request.call_session_id, auth)
     metadata = dict(session.metadata)
     metadata.update(_sanitize_metadata(request.metadata))
     decision = _engine.analyze_turn(
@@ -164,6 +167,14 @@ async def analyze_frame(request: AnalyzeTranscriptFrameRequest, auth: AuthContex
         metadata=metadata,
         sentiment_history=session.sentiment_history,
     )
+    # The engine returns a VoiceDecision but also mutate the passed lists.
+    # In Redis world, we must upsert it back manually
+    # Add frame to session
+    session.transcript_frames.append({"speaker": request.speaker, "text": request.transcript, "sequence": request.sequence})
+    session.sentiment_history.append(decision.sentiment.to_dict())
+    session.latest_classification = decision.classification
+    session.latest_cards = decision.advisor_cards
+    await _sessions_store.upsert(session.call_session_id, {**session.__dict__, 'mode': session.mode.value if hasattr(session.mode, 'value') else session.mode})
     session.append_decision(decision, sequence=request.sequence)
     payload = decision.to_dict()
     return AnalyzeTranscriptFrameResponse(
@@ -182,13 +193,14 @@ async def analyze_frame(request: AnalyzeTranscriptFrameRequest, auth: AuthContex
 
 @router.get("/sessions/{call_session_id}")
 async def get_call_session(call_session_id: str, auth: AuthContext = Security(require_auth)):
-    return _get_owned_session(call_session_id, auth).summary()
+    session = await _get_owned_session(call_session_id, auth)
+    return session.summary()
 
 
 @router.delete("/sessions/{call_session_id}", response_model=EndCallSessionResponse)
 async def end_call_session(call_session_id: str, auth: AuthContext = Security(require_auth)):
-    session = _get_owned_session(call_session_id, auth)
-    _sessions.pop(session.call_session_id, None)
+    session = await _get_owned_session(call_session_id, auth)
+    await _sessions_store.delete(session.call_session_id)
     summary = session.summary()
     closing_cards = [
         {
@@ -244,9 +256,9 @@ async def websocket_voice_assist(websocket: WebSocket):
         return
 
     await websocket.accept()
-    _purge_expired_sessions()
+    await _purge_expired_sessions()
     session = _engine.start_session(mode=mode, metadata={"channel": "websocket", "owner_subject": auth.subject})
-    _sessions[session.call_session_id] = session
+    await _sessions_store.upsert(session.call_session_id, {**session.__dict__, 'mode': session.mode.value if hasattr(session.mode, 'value') else session.mode})
     await websocket.send_json({"type": "session_started", "call_session_id": session.call_session_id, "constraints": VOICE_CONSTRAINTS})
 
     try:
@@ -274,7 +286,7 @@ async def websocket_voice_assist(websocket: WebSocket):
             session.append_decision(decision, sequence=int(message.get("sequence") or len(session.transcript_frames) + 1))
             await websocket.send_json({"type": "voice_assist", **decision.to_dict()})
     except WebSocketDisconnect:
-        _sessions.pop(session.call_session_id, None)
+        await _sessions_store.delete(session.call_session_id)
     except Exception:
-        _sessions.pop(session.call_session_id, None)
+        await _sessions_store.delete(session.call_session_id)
         await websocket.close(code=1011)

@@ -111,7 +111,7 @@ class VoiceAssistDecision:
     def to_dict(self) -> dict[str, Any]:
         return {
             "call_session_id": self.call_session_id,
-            "mode": self.mode.value,
+            "mode": self.mode.value if hasattr(self.mode, "value") else self.mode,
             "speaker": self.speaker,
             "transcript": self.transcript,
             "classification": self.classification.to_dict(),
@@ -160,11 +160,13 @@ class CallSessionState:
 
     def summary(self) -> dict[str, Any]:
         customer_frames = [frame for frame in self.transcript_frames if frame.get("speaker") == "customer"]
-        last_sentiment = self.sentiment_history[-1].to_dict() if self.sentiment_history else None
-        negative_count = sum(1 for snap in self.sentiment_history if snap.label in {SentimentLabel.NEGATIVE, SentimentLabel.VERY_NEGATIVE})
+        last_sentiment = self.sentiment_history[-1] if self.sentiment_history else None
+        if last_sentiment and hasattr(last_sentiment, 'to_dict'):
+            last_sentiment = last_sentiment.to_dict()
+        negative_count = sum(1 for snap in self.sentiment_history if (snap.get('label') if isinstance(snap, dict) else snap.label) in {SentimentLabel.NEGATIVE, SentimentLabel.VERY_NEGATIVE})
         return {
             "call_session_id": self.call_session_id,
-            "mode": self.mode.value,
+            "mode": self.mode.value if hasattr(self.mode, "value") else self.mode,
             "language": self.language,
             "started_at": self.started_at,
             "frame_count": len(self.transcript_frames),

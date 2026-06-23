@@ -104,6 +104,13 @@ async def startup_event() -> None:
 
 @app.on_event("shutdown")
 async def shutdown_event_handler() -> None:
+    from src.utils.semantic_cache import get_semantic_cache
+    try:
+        cache = get_semantic_cache()
+        cache.close()
+        logger.info("Semantic cache closed")
+    except Exception as e:
+        logger.warning(f"Error closing semantic cache: {e}")
     hub = getattr(app.state, "hub", None)
     if hub and getattr(hub, "semantic_cache", None):
         hub.semantic_cache.close()
